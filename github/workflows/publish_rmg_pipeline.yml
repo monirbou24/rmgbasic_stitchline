@@ -1,0 +1,125 @@
+name: RMG Basic & Stitchline Pipeline
+
+on:
+  workflow_dispatch:
+    inputs:
+      article_file:
+        description: "Optional Markdown file path (e.g. data/articles/01-ie-line-balancing.md)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Run Blogger and YouTube steps in dry-run mode (true/false)"
+        required: false
+        default: "true"
+        type: choice
+        options:
+          - "true"
+          - "false"
+      skip_blogger:
+        description: "Skip publishing to rmgbasic.blogspot.com (true/false)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+      skip_youtube:
+        description: "Skip uploading to Stitchline YouTube (true/false)"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
+
+  push:
+    branches:
+      - main
+    paths:
+      - "data/articles/*.md"
+
+jobs:
+  publish-rmg-and-stitchline:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install system dependencies (ffmpeg & fonts)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then
+            pip install -r requirements.txt
+          else
+            pip install pyyaml edge-tts gTTS pillow mutagen
+          fi
+
+      - name: Run RMG Basic & Stitchline Master Pipeline
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          BLOGGER_POST_EMAIL: ${{ secrets.BLOGGER_POST_EMAIL }}
+          BLOGGER_FEED_URL: ${{ secrets.BLOGGER_FEED_URL }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
+          YOUTUBE_CATEGORY_ID: ${{ secrets.YOUTUBE_CATEGORY_ID }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          IMAGE_GEN_URL: ${{ secrets.IMAGE_GEN_URL }}
+          IMAGE_GEN_API_KEY: ${{ secrets.IMAGE_GEN_API_KEY }}
+          TTS_VOICE: ${{ secrets.TTS_VOICE }}
+        run: |
+          ARTICLE_ARG=""
+          if [ -n "${{ github.event.inputs.article_file }}" ]; then
+            ARTICLE_ARG="--file ${{ github.event.inputs.article_file }}"
+          fi
+
+          DRY_FLAG=""
+          INPUT_DRY="${{ github.event.inputs.dry_run }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ "${INPUT_DRY:-true}" = "true" ]; then
+              DRY_FLAG="--dry-run"
+            fi
+          fi
+
+          SKIP_BLOG_FLAG=""
+          if [ "${{ github.event.inputs.skip_blogger }}" = "true" ]; then
+            SKIP_BLOG_FLAG="--skip-blogger"
+          fi
+
+          SKIP_YT_FLAG=""
+          if [ "${{ github.event.inputs.skip_youtube }}" = "true" ]; then
+            SKIP_YT_FLAG="--skip-youtube"
+          fi
+
+          python scripts/10_master_pipeline.py \
+            $ARTICLE_ARG \
+            $DRY_FLAG \
+            $SKIP_BLOG_FLAG \
+            $SKIP_YT_FLAG
+
+      - name: Upload generated pipeline artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rmgbasic-stitchline-dist
+          path: dist/articles/
+          if-no-files-found: ignore
