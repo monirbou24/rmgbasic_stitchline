@@ -113,7 +113,57 @@ def build_research_html(research_items: list) -> str:
       items_html.append(f"  <li>{str(item).strip()}</li>")
 
   return (
-      "<h2>Latest Journal &amp; Research Publications</h2>\n<ul>\n"
+      "<h2>Latest Journal, Research &amp; Industry News</h2>\n<ul>\n"
+      + "\n".join(items_html)
+      + "\n</ul>"
+  )
+
+
+def build_country_comparison_html(country_items: list) -> str:
+  if not country_items:
+    return ""
+  rows_html = []
+  for item in country_items:
+    if isinstance(item, dict):
+      country = str(item.get("country") or "").strip()
+      strength = str(item.get("strength") or "").strip()
+      focus = str(item.get("focus") or "").strip()
+      rows_html.append(
+          "  <tr>"
+          f"<td><strong>{country}</strong></td>"
+          f"<td>{strength}</td>"
+          f"<td>{focus}</td>"
+          "</tr>"
+      )
+  if not rows_html:
+    return ""
+  return (
+      "<h2>Country-Wise Benchmarking (Cost, System, Research &amp;"
+      " Styling)</h2>\n"
+      "<table border='1' cellpadding='8' cellspacing='0'"
+      " style='border-collapse:collapse;width:100%;'>\n"
+      "  <thead><tr><th>Country</th><th>Key Advantage</th><th>Cost /"
+      " System / Style Focus</th></tr></thead>\n"
+      "  <tbody>\n"
+      + "\n".join(rows_html)
+      + "\n  </tbody>\n</table>"
+  )
+
+
+def build_future_challenges_html(challenge_items: list) -> str:
+  if not challenge_items:
+    return ""
+  items_html = []
+  for item in challenge_items:
+    if isinstance(item, dict):
+      c_title = str(item.get("challenge") or item.get("title") or "").strip()
+      c_action = str(item.get("action") or "").strip()
+      line_txt = f"<strong>{c_title}:</strong> {c_action}".strip(": ")
+      items_html.append(f"  <li>{line_txt}</li>")
+    else:
+      items_html.append(f"  <li>{str(item).strip()}</li>")
+  return (
+      "<h2>Upcoming Challenges &amp; Action Plan</h2>\n<ul>\n"
       + "\n".join(items_html)
       + "\n</ul>"
   )
@@ -139,6 +189,16 @@ def build_article_assets(md_path: Path) -> Path:
       if isinstance(meta.get("research_highlights"), list)
       else []
   )
+  country_items = (
+      meta.get("country_comparison")
+      if isinstance(meta.get("country_comparison"), list)
+      else []
+  )
+  challenge_items = (
+      meta.get("future_challenges")
+      if isinstance(meta.get("future_challenges"), list)
+      else []
+  )
 
   labels = meta.get("labels") if isinstance(meta.get("labels"), list) else []
   for tag in [SITE_NAME, category, level_track]:
@@ -157,7 +217,7 @@ def build_article_assets(md_path: Path) -> Path:
   ]
   scene_idx = 1
 
-  # ১. ওয়েব সোর্স থেকে ছবি (যদি থাকে)
+  # ১. ওয়েব সোর্স ছবি
   if web_image_url:
     credit_html = (
         f"<a href='{web_image_source_url}' target='_blank'"
@@ -171,63 +231,118 @@ def build_article_assets(md_path: Path) -> Path:
         f" {credit_html}</figcaption></figure>"
     )
 
-  # ২. নতুন জার্নাল / রিসার্চ পাবলিকেশন সবার আগে যুক্ত করা
+  # ২. নতুন জার্নাল, রিসার্চ ও নিউজ (সবার আগে)
   research_html = build_research_html(research_items)
   if research_html:
     html_parts.append(research_html)
-    res_narr_parts = []
+    res_parts = []
     for item in research_items:
       if isinstance(item, dict):
-        t = item.get("title", "")
-        s = item.get("summary", "")
-        res_narr_parts.append(f"{t}. {s}".strip())
+        res_parts.append(
+            f"{item.get('title', '')}. {item.get('summary', '')}".strip()
+        )
       else:
-        res_narr_parts.append(str(item))
-    res_narration = (
-        "First, let's look at recent research and journal findings in"
-        f" {category}: " + " ".join(res_narr_parts)
+        res_parts.append(str(item))
+    res_narr = (
+        f"Recent research and news in {category}: " + " ".join(res_parts)
     )
     scenes.append({
         "scene_number": scene_idx,
-        "stage": "Research Spotlight",
-        "heading": "Latest Journal & Research Publications",
-        "narration_en": res_narration,
+        "stage": "Research & News",
+        "heading": "Latest Journal, Research & Industry News",
+        "narration_en": res_narr,
         "visual_prompt": (
-            f"Modern textile and garment research lab visual for {category},"
-            " academic journal charts and fabric testing samples, clean"
-            " editorial framing, no text overlay"
+            f"Research and textile engineering visuals for {category}, modern"
+            " lab and industry data presentation, clean lighting, no text"
+            " overlay"
         ),
     })
-    narration_lines.append(f"[Scene {scene_idx}: Research Spotlight]")
-    narration_lines.append(res_narration)
+    narration_lines.append(f"[Scene {scene_idx}: Research & News]")
+    narration_lines.append(res_narr)
     narration_lines.append("")
     scene_idx += 1
 
-  # ৩. Basic থেকে Advance সেকশনগুলো যুক্ত করা
+  # ৩. Basic থেকে Advance সেকশনগুলো
   sections = split_into_sections(body)
   for heading, sec_body in sections:
     html_parts.append(f"<h2>{heading}</h2>\n{markdown_to_simple_html(sec_body)}")
     narration = clean_for_narration(sec_body)
-    visual_prompt = (
-        f"Garment industry visual for '{heading}' in {category} ({title}),"
-        " realistic apparel production environment, clear lighting, no text"
-        " overlay"
-    )
     scenes.append({
         "scene_number": scene_idx,
         "stage": "Basic to Advance",
         "heading": heading,
         "narration_en": narration,
-        "visual_prompt": visual_prompt,
+        "visual_prompt": (
+            f"Garment production visual for '{heading}' in {category} ({title}),"
+            " authentic factory workflow, realistic lighting, no text overlay"
+        ),
     })
     narration_lines.append(f"[Scene {scene_idx}: {heading}]")
     narration_lines.append(narration)
     narration_lines.append("")
     scene_idx += 1
 
+  # ৪. দেশভিত্তিক তুলনা (Cost, System, Research, Profit & Style)
+  country_html = build_country_comparison_html(country_items)
+  if country_html:
+    html_parts.append(country_html)
+    c_parts = []
+    for item in country_items:
+      if isinstance(item, dict):
+        c_parts.append(
+            f"{item.get('country', '')}: {item.get('strength', '')}."
+            f" {item.get('focus', '')}".strip()
+        )
+    c_narr = f"Country comparison for {category}: " + " ".join(c_parts)
+    scenes.append({
+        "scene_number": scene_idx,
+        "stage": "Country Comparison",
+        "heading": "Country-Wise Benchmarking",
+        "narration_en": c_narr,
+        "visual_prompt": (
+            "Global apparel manufacturing comparison visual across major"
+            f" textile hubs for {category}, modern production & design"
+            " context, no text overlay"
+        ),
+    })
+    narration_lines.append(f"[Scene {scene_idx}: Country Comparison]")
+    narration_lines.append(c_narr)
+    narration_lines.append("")
+    scene_idx += 1
+
+  # ৫. ভবিষ্যতের চ্যালেঞ্জ ও করণীয়
+  challenges_html = build_future_challenges_html(challenge_items)
+  if challenges_html:
+    html_parts.append(challenges_html)
+    ch_parts = []
+    for item in challenge_items:
+      if isinstance(item, dict):
+        ch_parts.append(
+            f"{item.get('challenge') or item.get('title') or ''}:"
+            f" {item.get('action') or ''}".strip(": ")
+        )
+      else:
+        ch_parts.append(str(item))
+    ch_narr = "Upcoming challenges and action steps: " + " ".join(ch_parts)
+    scenes.append({
+        "scene_number": scene_idx,
+        "stage": "Future Challenges & Actions",
+        "heading": "Upcoming Challenges & Action Plan",
+        "narration_en": ch_narr,
+        "visual_prompt": (
+            f"Future-ready garment industry planning for {category}, smart"
+            " sustainability and efficiency workflow, clean visual, no text"
+            " overlay"
+        ),
+    })
+    narration_lines.append(f"[Scene {scene_idx}: Future Challenges & Actions]")
+    narration_lines.append(ch_narr)
+    narration_lines.append("")
+    scene_idx += 1
+
   footer_html = (
-      f"<hr><p>Published by <strong>{SITE_NAME}</strong> for"
-      f" <strong>{VIDEO_CHANNEL_NAME}</strong> &bull; Full archive at"
+      f"<hr><p>Published by <strong>{SITE_NAME}</strong> &bull; Video on"
+      f" <strong>{VIDEO_CHANNEL_NAME}</strong> &bull; More guides at"
       f" <a href='{BLOG_URL}'>{BLOG_URL}</a></p>"
   )
   full_html = "\n\n".join(html_parts + [footer_html])
