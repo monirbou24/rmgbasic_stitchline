@@ -1,0 +1,69 @@
+[
+  {
+    "title": "SMV Calculation in Garment Sewing: Step-by-Step Guide for IE Professionals",
+    "category": "Industrial Engineering",
+    "tags": [
+      "SMV",
+      "SAM",
+      "Industrial Engineering",
+      "Sewing Floor",
+      "RMG Basic"
+    ],
+    "focus": "Standard Minute Value calculation, allowances, capacity planning, and target output.",
+    "status": "used",
+    "last_generated_file": "data/articles/smv-calculation-in-garment-sewing-step-by-step-guide-for-ie-professionals.md",
+    "last_generated_utc": "2026-12-05T17:59:54.880317+00:00"
+  },
+  {
+    "title": "Identifying and Eliminating Sewing Line Bottlenecks in Knit & Woven RMG",
+    "category": "Line Balancing",
+    "tags": [
+      "Line Balancing",
+      "Bottleneck",
+      "Sewing Floor",
+      "IE & Planning",
+      "Stitchline"
+    ],
+    "focus": "WIP control, pitch time analysis, operation breakdown, and workstation rebalancing.",
+    "status": "pending"
+  },
+  {
+    "title": "WIP Management on the Sewing Floor: Practical Controls for Higher Efficiency",
+    "category": "Sewing Floor",
+    "tags": [
+      "WIP",
+      "Sewing Efficiency",
+      "Garment Manufacturing",
+      "Line Balancing",
+      "RMG Basic"
+    ],
+    "focus": "Work-in-progress limits, bundle flow, quality defect containment, and throughput stability.",
+    "status": "pending"
+  },
+  {
+    "title": "Hourly Target Setting and Efficiency Tracking in Garment Production Lines",
+    "category": "IE & Planning",
+    "tags": [
+      "Hourly Target",
+      "Line Efficiency",
+      "SAM",
+      "Production Planning",
+      "RMG Basic"
+    ],
+    "focus": "Setting realistic hourly targets, learning curves, operator skill matrix, and variance review.",
+    "status": "pending"
+  },
+  {
+    "title": "Thread Consumption Estimation Basics for Sewing Operations in RMG",
+    "category": "Garment Costing",
+    "tags": [
+      "Thread Consumption",
+      "Stitch Type",
+      "SPI",
+      "Garment Costing",
+      "Stitchline"
+    ],
+    "focus": "Stitch per inch (SPI), seam allowance, stitch class factors, and wastage allowance.",
+    "status": "pending"
+  }
+]
