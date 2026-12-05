@@ -293,7 +293,7 @@ def upload_to_stitchline_youtube(
         "category_id": final_category_id,
         "video_file": str(video_path.resolve().relative_to(Path(ROOT).resolve())) if video_path else "",
         "video_ready": bool(video_path),
-        "thumbnail_file": str(thumb_path.relative_to(ROOT)) if thumb_path else "",
+        "thumbnail_file": str(thumb_path.resolve().relative_to(ROOT.resolve())) if thumb_path else "",
         "thumbnail_ready": bool(thumb_path),
         "article_dir": str(article_dir.relative_to(ROOT)),
         "timestamp_utc": now_iso,
