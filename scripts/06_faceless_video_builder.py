@@ -85,7 +85,7 @@ def _format_srt_timestamp(seconds: float) -> str:
 
 
 def _wrap_subtitle_lines(
-    text: str, max_chars_per_line: int = 38, max_lines: int = 2
+    text: str, max_chars_per_line: int = 34, max_lines: int = 2
 ) -> list[str]:
   cleaned = re.sub(r"\s+", " ", text).strip()
   if not cleaned:
@@ -112,36 +112,63 @@ def _wrap_subtitle_lines(
   return kept
 
 
+def _split_into_short_phrases(
+    narration: str, max_words_per_cue: int = 10
+) -> list[str]:
+  cleaned = re.sub(r"\s+", " ", narration).strip()
+  if not cleaned:
+    return []
+
+  # First split on sentence boundaries, then soft clause boundaries (, ; : – —)
+  clauses = [
+      c.strip()
+      for c in re.split(r"(?<=[.!?])\s+|(?<=[,;:])\s+|\s+[–—-]\s+", cleaned)
+      if c.strip()
+  ]
+
+  phrases: list[str] = []
+  for clause in clauses:
+    words = clause.split(" ")
+    if len(words) <= max_words_per_cue:
+      phrases.append(clause)
+    else:
+      for i in range(0, len(words), max_words_per_cue):
+        chunk = " ".join(words[i : i + max_words_per_cue]).strip()
+        if chunk:
+          phrases.append(chunk)
+  return phrases
+
+
 def _chunk_narration_for_srt(
     narration: str, start_sec: float, end_sec: float
 ) -> list[tuple[float, float, str]]:
   duration = max(0.5, end_sec - start_sec)
-  sentences = [
-      s.strip()
-      for s in re.split(r"(?<=[.!?])\s+", narration.strip())
-      if s.strip()
-  ]
-  if not sentences:
+  phrases = _split_into_short_phrases(narration, max_words_per_cue=10)
+  if not phrases:
     return [(start_sec, end_sec, narration.strip())]
 
-  weights = [max(1, len(s.split())) for s in sentences]
+  weights = [max(1, len(p.split())) for p in phrases]
   total_w = sum(weights)
 
   cues: list[tuple[float, float, str]] = []
   cursor = start_sec
-  for i, (sent, w) in enumerate(zip(sentences, weights)):
-    if i == len(sentences) - 1:
+  for i, (phrase, w) in enumerate(zip(phrases, weights)):
+    if i == len(phrases) - 1:
       seg_end = end_sec
     else:
       seg_dur = duration * (w / float(total_w))
       seg_end = min(end_sec, cursor + seg_dur)
     if seg_end > cursor + 0.15:
-      wrapped = "\n".join(_wrap_subtitle_lines(sent))
+      wrapped = "\n".join(
+          _wrap_subtitle_lines(phrase, max_chars_per_line=34, max_lines=2)
+      )
       cues.append((round(cursor, 3), round(seg_end, 3), wrapped))
       cursor = seg_end
 
   if not cues:
-    wrapped = "\n".join(_wrap_subtitle_lines(narration))
+    wrapped = "\n".join(
+        _wrap_subtitle_lines(narration, max_chars_per_line=34, max_lines=2)
+    )
     cues.append((round(start_sec, 3), round(end_sec, 3), wrapped))
   return cues
 
@@ -157,6 +184,7 @@ def build_srt_file(scenes: list[dict], srt_path: Path) -> int:
     )
     start_val = timing.get("start_sec")
     end_val = timing.get("end_sec")
+    spoken_val = timing.get("spoken_duration_sec")
     dur_val = timing.get("duration_sec")
 
     try:
@@ -175,7 +203,16 @@ def build_srt_file(scenes: list[dict], srt_path: Path) -> int:
     except (TypeError, ValueError):
       e_sec = s_sec + dur
 
-    running_sec = max(running_sec, e_sec)
+    # Align subtitle end with spoken duration so captions don't linger into padding
+    if spoken_val is not None:
+      try:
+        spoken_sec = float(spoken_val)
+        if spoken_sec > 0.3:
+          e_sec = min(e_sec, round(s_sec + spoken_sec, 3))
+      except (TypeError, ValueError):
+        pass
+
+    running_sec = max(running_sec, float(end_val) if end_val is not None else e_sec)
 
     narration = str(
         scene.get("narration_en") or scene.get("heading") or f"Scene {idx}"
@@ -382,8 +419,8 @@ def _render_final_video_ffmpeg(
     if burn_subtitles and srt_path.exists() and srt_path.stat().st_size > 0:
       escaped_srt = _escape_ffmpeg_subtitles_path(srt_path)
       force_style = (
-          "FontSize=18,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
-          "BackColour=&H80000000,BorderStyle=3,Outline=1,Shadow=0,MarginV=70"
+          "FontSize=20,PrimaryColour=&H00FFFFFF,OutlineColour=&H00000000,"
+          "BackColour=&H88000000,BorderStyle=3,Outline=1,Shadow=0,MarginV=140"
       )
       cmd_sub = [
           ffmpeg_bin,
