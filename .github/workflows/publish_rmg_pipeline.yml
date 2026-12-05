@@ -63,11 +63,19 @@ jobs:
       - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
-          if [ -f requirements.txt ]; then
+          if [ -s requirements.txt ]; then
             pip install -r requirements.txt
           else
-            pip install pyyaml edge-tts gTTS pillow mutagen
+            pip install pyyaml edge-tts gTTS pillow mutagen requests
           fi
+
+      - name: Generate next Markdown article automatically
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python scripts/00_generate_article_md.py
 
       - name: Run RMG Basic & Stitchline Master Pipeline
         env:
