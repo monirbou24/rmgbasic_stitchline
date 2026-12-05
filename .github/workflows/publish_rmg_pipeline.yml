@@ -43,11 +43,13 @@ jobs:
   publish-rmg-and-stitchline:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -72,10 +74,25 @@ jobs:
       - name: Generate next Markdown article automatically
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_AI_MODEL: ${{ secrets.CLOUDFLARE_AI_MODEL }}
         run: |
           python scripts/00_generate_article_md.py
+
+      - name: Commit and push generated article and updated topics
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/articles/ data/topics.json 2>/dev/null || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: auto-generate markdown article [skip ci]"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          else
+            echo "No new article or topic changes to commit."
+          fi
 
       - name: Run RMG Basic & Stitchline Master Pipeline
         env:
@@ -91,6 +108,8 @@ jobs:
           YOUTUBE_PRIVACY_STATUS: ${{ secrets.YOUTUBE_PRIVACY_STATUS }}
           YOUTUBE_CATEGORY_ID: ${{ secrets.YOUTUBE_CATEGORY_ID }}
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           IMAGE_GEN_URL: ${{ secrets.IMAGE_GEN_URL }}
           IMAGE_GEN_API_KEY: ${{ secrets.IMAGE_GEN_API_KEY }}
           TTS_VOICE: ${{ secrets.TTS_VOICE }}
