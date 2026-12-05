@@ -1,1 +1,8 @@
-
+- name: Install Python dependencies
+  run: |
+    python -m pip install --upgrade pip
+    if [ -s requirements.txt ]; then
+      pip install -r requirements.txt
+    else
+      pip install pyyaml edge-tts gTTS pillow mutagen requests
+    fi
