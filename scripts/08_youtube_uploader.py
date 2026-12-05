@@ -291,7 +291,7 @@ def upload_to_stitchline_youtube(
         "tags_count": len(tags),
         "privacy_status": final_privacy,
         "category_id": final_category_id,
-        "video_file": str(video_path.relative_to(ROOT)) if video_path else "",
+        "video_file": str(video_path.resolve().relative_to(Path(ROOT).resolve())) if video_path else "",
         "video_ready": bool(video_path),
         "thumbnail_file": str(thumb_path.relative_to(ROOT)) if thumb_path else "",
         "thumbnail_ready": bool(thumb_path),
