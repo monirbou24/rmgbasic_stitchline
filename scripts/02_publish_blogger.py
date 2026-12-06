@@ -24,7 +24,9 @@ def _resolve_target_dir(explicit_dir: str = "") -> Path:
       elif (DIST_ARTICLES_DIR / candidate).exists():
         candidate = DIST_ARTICLES_DIR / candidate
     if not candidate.exists():
-      raise FileNotFoundError(f"Target article directory not found: {explicit_dir}")
+      raise FileNotFoundError(
+          f"Target article directory not found: {explicit_dir}"
+      )
     return candidate
 
   if LATEST_FILE.exists():
@@ -50,7 +52,8 @@ def _resolve_target_dir(explicit_dir: str = "") -> Path:
   )
   if not subdirs:
     raise FileNotFoundError(
-        "No prepared article found in dist/articles. Run 01_prepare_article.py first."
+        "No prepared article found in dist/articles. Run 01_prepare_article.py"
+        " first."
     )
   return subdirs[0]
 
@@ -58,10 +61,14 @@ def _resolve_target_dir(explicit_dir: str = "") -> Path:
 def _lookup_published_url_from_feed(
     blog_url: str, title: str, retries: int = 4, delay_sec: int = 5
 ) -> str:
-  base = blog_url.rstrip("/")
-  feed_url = os.environ.get(
-      "BLOGGER_FEED_URL", f"{base}/feeds/posts/default?alt=json"
-  ).strip()
+  base = (blog_url or DEFAULT_BLOG_URL).strip().rstrip("/") or DEFAULT_BLOG_URL
+  default_feed = f"{base}/feeds/posts/default?alt=json"
+  raw_feed = os.environ.get("BLOGGER_FEED_URL", "").strip()
+  feed_url = (
+      raw_feed
+      if raw_feed.startswith(("http://", "https://"))
+      else default_feed
+  )
   target_title = title.strip().lower()
 
   for attempt in range(retries):
@@ -82,7 +89,7 @@ def _lookup_published_url_from_feed(
           for link in entry.get("link") or []:
             if link.get("rel") == "alternate" and link.get("href"):
               return str(link["href"]).strip()
-    except (URLError, TimeoutError, json.JSONDecodeError, OSError):
+    except (URLError, TimeoutError, json.JSONDecodeError, OSError, ValueError):
       pass
 
     if attempt < retries - 1:
@@ -103,7 +110,10 @@ def publish_blogger_post(
     title = str(payload.get("title") or article_dir.name).strip()
     slug = str(payload.get("slug") or article_dir.name).strip()
     category = str(payload.get("category") or "General RMG").strip()
-    blog_url = str(payload.get("blog_url") or DEFAULT_BLOG_URL).strip()
+    blog_url = (
+        str(payload.get("blog_url") or DEFAULT_BLOG_URL).strip()
+        or DEFAULT_BLOG_URL
+    )
     html_body = str(payload.get("html") or "").strip()
     raw_labels = (
         payload.get("labels") if isinstance(payload.get("labels"), list) else []
@@ -127,8 +137,12 @@ def publish_blogger_post(
   # Blogger Email-to-Post label convention: Subject: Title / label1, label2
   subject = f"{title} / {', '.join(labels[:6])}" if labels else title
 
-  smtp_host = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip()
-  smtp_port = int(os.environ.get("SMTP_PORT", "587").strip())
+  smtp_host = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+  raw_port = os.environ.get("SMTP_PORT", "587").strip()
+  try:
+    smtp_port = int(raw_port) if raw_port else 587
+  except ValueError:
+    smtp_port = 587
   smtp_user = os.environ.get("SMTP_USER", "").strip()
   smtp_pass = os.environ.get("SMTP_PASS", "").strip()
   blogger_to = os.environ.get("BLOGGER_POST_EMAIL", "").strip()
@@ -265,13 +279,18 @@ def publish_blogger_post(
   )
 
   print(f"[RMG Basic] Published post: {title}")
-  print(f"[RMG Basic] Post URL ({'verified' if url_verified else 'fallback'}): {final_post_url}")
+  print(
+      f"[RMG Basic] Post URL ({'verified' if url_verified else 'fallback'}):"
+      f" {final_post_url}"
+  )
   return status_record
 
 
 def main() -> None:
   parser = argparse.ArgumentParser(
-      description="Publish prepared RMG Basic article to Blogger via Email-to-Post."
+      description=(
+          "Publish prepared RMG Basic article to Blogger via Email-to-Post."
+      )
   )
   parser.add_argument(
       "--article-dir",
