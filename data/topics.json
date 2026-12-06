@@ -25,7 +25,9 @@
       "Stitchline"
     ],
     "focus": "WIP control, pitch time analysis, operation breakdown, and workstation rebalancing.",
-    "status": "pending"
+    "status": "used",
+    "last_generated_file": "data/articles/identifying-and-eliminating-sewing-line-bottlenecks-in-knit-woven-rmg.md",
+    "last_generated_utc": "2026-12-06T00:02:44.458566+00:00"
   },
   {
     "title": "WIP Management on the Sewing Floor: Practical Controls for Higher Efficiency",
