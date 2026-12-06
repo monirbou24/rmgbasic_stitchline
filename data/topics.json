@@ -40,7 +40,9 @@
       "RMG Basic"
     ],
     "focus": "Work-in-progress limits, bundle flow, quality defect containment, and throughput stability.",
-    "status": "pending"
+    "status": "used",
+    "last_generated_file": "data/articles/wip-management-on-the-sewing-floor-practical-controls-for-higher-efficiency.md",
+    "last_generated_utc": "2026-12-06T00:28:17.631460+00:00"
   },
   {
     "title": "Hourly Target Setting and Efficiency Tracking in Garment Production Lines",
