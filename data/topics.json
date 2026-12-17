@@ -70,6 +70,8 @@
       "Stitchline"
     ],
     "focus": "Stitch per inch (SPI), seam allowance, stitch class factors, and wastage allowance.",
-    "status": "pending"
+    "status": "used",
+    "last_generated_file": "data/articles/thread-consumption-estimation-basics-for-sewing-operations-in-rmg.md",
+    "last_generated_utc": "2026-12-17T03:10:18.591093+00:00"
   }
 ]
