@@ -1,6 +1,9 @@
 name: RMG Basic & Stitchline Pipeline
 
 on:
+  schedule:
+    - cron: "0 2 * * *"
+
   workflow_dispatch:
     inputs:
       article_file:
@@ -123,9 +126,8 @@ jobs:
           fi
 
           DRY_FLAG=""
-          INPUT_DRY="${{ github.event.inputs.dry_run }}"
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            if [ "${INPUT_DRY:-true}" = "true" ]; then
+            if [ "${{ github.event.inputs.dry_run }}" = "true" ]; then
               DRY_FLAG="--dry-run"
             fi
           fi
