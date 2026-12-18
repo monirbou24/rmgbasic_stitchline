@@ -16,6 +16,10 @@ DEFAULT_CHANNEL = "Stitchline"
 DEFAULT_SITE_NAME = "RMG Basic"
 DEFAULT_BLOG_URL = "https://rmgbasic.blogspot.com"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
+CHANNELS_MINE_URL = (
+    "https://www.googleapis.com/youtube/v3/channels"
+    "?part=snippet&mine=true"
+)
 UPLOAD_INIT_URL = (
     "https://www.googleapis.com/upload/youtube/v3/videos"
     "?uploadType=resumable&part=snippet,status"
@@ -112,6 +116,76 @@ def _refresh_access_token(
   return token
 
 
+def _verify_expected_channel(
+    access_token: str,
+    expected_channel_id: str = "",
+    expected_handle: str = "",
+    expected_title: str = "",
+) -> dict:
+  expected_channel_id = expected_channel_id.strip()
+  expected_handle = expected_handle.strip().lstrip("@").lower()
+  expected_title = expected_title.strip().lower()
+
+  req = Request(
+      CHANNELS_MINE_URL,
+      headers={
+          "Authorization": f"Bearer {access_token}",
+          "Accept": "application/json",
+          "User-Agent": "Stitchline-YouTube-Uploader/1.0",
+      },
+      method="GET",
+  )
+  with urlopen(req, timeout=30) as resp:
+    payload = json.loads(resp.read().decode("utf-8"))
+
+  items = payload.get("items") or []
+  if not items:
+    raise RuntimeError(
+        "No YouTube channel found for the authorized OAuth token (mine=true returned empty)."
+    )
+
+  matched = None
+  for item in items:
+    item_id = str(item.get("id") or "").strip()
+    snippet = item.get("snippet") or {}
+    title = str(snippet.get("title") or "").strip()
+    custom_url = str(snippet.get("customUrl") or "").strip().lstrip("@").lower()
+
+    if expected_channel_id and item_id == expected_channel_id:
+      matched = (item_id, title, custom_url)
+      break
+    if not expected_channel_id and expected_handle and custom_url == expected_handle:
+      matched = (item_id, title, custom_url)
+      break
+    if not expected_channel_id and not expected_handle and expected_title and title.lower() == expected_title:
+      matched = (item_id, title, custom_url)
+      break
+
+  first_item = items[0]
+  actual_id = str(first_item.get("id") or "").strip()
+  actual_snippet = first_item.get("snippet") or {}
+  actual_title = str(actual_snippet.get("title") or "").strip()
+  actual_custom_url = str(actual_snippet.get("customUrl") or "").strip()
+
+  if expected_channel_id or expected_handle or expected_title:
+    if not matched:
+      raise RuntimeError(
+          "Channel safety guard blocked upload! "
+          f"Expected channel_id='{expected_channel_id or '-'}', "
+          f"handle='@{expected_handle}' if expected_handle else '-', "
+          f"title='{expected_title or '-'}', "
+          f"but token resolves to '{actual_title}' (@{actual_custom_url.lstrip('@')}, id={actual_id})."
+      )
+    actual_id, actual_title, actual_custom_url_norm = matched
+    actual_custom_url = f"@{actual_custom_url_norm}" if actual_custom_url_norm else ""
+
+  return {
+      "channel_id": actual_id,
+      "title": actual_title,
+      "custom_url": actual_custom_url,
+  }
+
+
 def _start_resumable_upload(
     access_token: str,
     video_size_bytes: int,
@@ -169,7 +243,6 @@ def _upload_video_chunks(
               return parsed
         uploaded = end + 1
       except HTTPError as http_err:
-        # 308 Resume Incomplete means chunk accepted; continue
         if http_err.code == 308:
           range_hdr = http_err.headers.get("Range", "")
           if "-" in range_hdr:
@@ -195,21 +268,20 @@ def _set_video_thumbnail(
   ext = thumb_path.suffix.lower()
   mime_type = "image/jpeg" if ext in {".jpg", ".jpeg"} else "image/png"
   data = thumb_path.read_bytes()
-
   url = f"{THUMBNAIL_UPLOAD_URL}&videoId={video_id}"
-  req = Request(
-      url,
-      data=data,
-      headers={
-          "Authorization": f"Bearer {access_token}",
-          "Content-Type": mime_type,
-          "Content-Length": str(len(data)),
-          "User-Agent": "Stitchline-YouTube-Uploader/1.0",
-      },
-      method="POST",
-  )
 
   for attempt in range(3):
+    req = Request(
+        url,
+        data=data,
+        headers={
+            "Authorization": f"Bearer {access_token}",
+            "Content-Type": mime_type,
+            "Content-Length": str(len(data)),
+            "User-Agent": "Stitchline-YouTube-Uploader/1.0",
+        },
+        method="POST",
+    )
     try:
       with urlopen(req, timeout=60) as resp:
         if 200 <= resp.status < 300:
@@ -218,6 +290,13 @@ def _set_video_thumbnail(
       if attempt < 2:
         time.sleep(3)
   return False
+
+
+def _rel_to_root(path: Path) -> str:
+  try:
+    return str(path.resolve().relative_to(ROOT.resolve()))
+  except ValueError:
+    return str(path)
 
 
 def upload_to_stitchline_youtube(
@@ -275,6 +354,10 @@ def upload_to_stitchline_youtube(
       or "27"
   )
 
+  expected_channel_id = os.environ.get("YOUTUBE_CHANNEL_ID", "").strip()
+  expected_handle = os.environ.get("YOUTUBE_CHANNEL_HANDLE", "").strip()
+  expected_title = os.environ.get("YOUTUBE_CHANNEL_TITLE", "").strip()
+
   now_iso = datetime.now(timezone.utc).isoformat()
 
   if dry_run:
@@ -282,6 +365,7 @@ def upload_to_stitchline_youtube(
         "status": "dry_run",
         "uploaded": False,
         "channel": channel,
+        "expected_channel_id": expected_channel_id,
         "site_name": site_name,
         "article_slug": article_slug,
         "category": category,
@@ -291,20 +375,21 @@ def upload_to_stitchline_youtube(
         "tags_count": len(tags),
         "privacy_status": final_privacy,
         "category_id": final_category_id,
-        "video_file": str(video_path.resolve().relative_to(Path(ROOT).resolve())) if video_path else "",
+        "video_file": _rel_to_root(video_path) if video_path else "",
         "video_ready": bool(video_path),
-        "thumbnail_file": str(thumb_path.resolve().relative_to(ROOT.resolve())) if thumb_path else "",
+        "thumbnail_file": _rel_to_root(thumb_path) if thumb_path else "",
         "thumbnail_ready": bool(thumb_path),
-        "article_dir": str(article_dir.relative_to(ROOT)),
+        "article_dir": _rel_to_root(article_dir),
         "timestamp_utc": now_iso,
     }
     print("[DRY RUN] Stitchline YouTube upload checked:")
-    print(f"  Channel      : {channel}")
-    print(f"  Title        : {title}")
-    print(f"  Video Ready  : {bool(video_path)}")
-    print(f"  Thumb Ready  : {bool(thumb_path)}")
-    print(f"  Tags Count   : {len(tags)}")
-    print(f"  Privacy      : {final_privacy}")
+    print(f"  Channel           : {channel}")
+    print(f"  Expected ChannelID: {expected_channel_id or '(not set)'}")
+    print(f"  Title             : {title}")
+    print(f"  Video Ready       : {bool(video_path)}")
+    print(f"  Thumb Ready       : {bool(thumb_path)}")
+    print(f"  Tags Count        : {len(tags)}")
+    print(f"  Privacy           : {final_privacy}")
     return record
 
   if not video_path or not video_path.exists() or video_path.stat().st_size == 0:
@@ -320,7 +405,7 @@ def upload_to_stitchline_youtube(
         "article_slug": article_slug,
         "title": title,
         "error": err_msg,
-        "article_dir": str(article_dir.relative_to(ROOT)),
+        "article_dir": _rel_to_root(article_dir),
         "timestamp_utc": now_iso,
     }
     (article_dir / "youtube_upload_status.json").write_text(
@@ -349,6 +434,17 @@ def upload_to_stitchline_youtube(
 
   try:
     access_token = _refresh_access_token(client_id, client_secret, refresh_token)
+    verified_channel = _verify_expected_channel(
+        access_token=access_token,
+        expected_channel_id=expected_channel_id,
+        expected_handle=expected_handle,
+        expected_title=expected_title,
+    )
+    print(
+        f"[{channel}] Verified OAuth channel: {verified_channel['title']} "
+        f"({verified_channel['custom_url'] or 'no handle'}, id={verified_channel['channel_id']})"
+    )
+
     yt_body = {
         "snippet": {
             "title": title,
@@ -382,6 +478,9 @@ def upload_to_stitchline_youtube(
         "status": "uploaded",
         "uploaded": True,
         "channel": channel,
+        "verified_channel_id": verified_channel["channel_id"],
+        "verified_channel_title": verified_channel["title"],
+        "verified_channel_handle": verified_channel["custom_url"],
         "site_name": site_name,
         "article_slug": article_slug,
         "category": category,
@@ -391,7 +490,7 @@ def upload_to_stitchline_youtube(
         "youtube_url": watch_url,
         "thumbnail_set": thumb_set,
         "privacy_status": final_privacy,
-        "article_dir": str(article_dir.relative_to(ROOT)),
+        "article_dir": _rel_to_root(article_dir),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -403,9 +502,7 @@ def upload_to_stitchline_youtube(
     if LATEST_FILE.exists():
       try:
         latest_meta = json.loads(LATEST_FILE.read_text(encoding="utf-8")) or {}
-        if latest_meta.get("latest_article_dir") == str(
-            article_dir.relative_to(ROOT)
-        ):
+        if latest_meta.get("latest_article_dir") == _rel_to_root(article_dir):
           latest_meta.update({
               "latest_youtube_status": "uploaded",
               "latest_youtube_video_id": video_id,
@@ -432,7 +529,7 @@ def upload_to_stitchline_youtube(
         "article_slug": article_slug,
         "title": title,
         "error": str(exc),
-        "article_dir": str(article_dir.relative_to(ROOT)),
+        "article_dir": _rel_to_root(article_dir),
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
     (article_dir / "youtube_upload_status.json").write_text(
