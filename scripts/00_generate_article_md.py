@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = ROOT / "data"
 ARTICLES_DIR = DATA_DIR / "articles"
 TOPICS_FILE = DATA_DIR / "topics.json"
+PUBLISHED_LOG_FILE = DATA_DIR / "published_posts.json"
 DIST_ARTICLES_DIR = ROOT / "dist" / "articles"
 LATEST_FILE = DIST_ARTICLES_DIR / "latest.json"
 
@@ -52,10 +53,52 @@ DEFAULT_TOPICS = [
     },
 ]
 
+EXTRA_SEED_TOPICS = [
+    (
+        "Overlock vs Flatlock Machine Setup for Knit Garments",
+        "Sewing Floor",
+        "Stitch types, tension balance, differential feed, and seam durability.",
+    ),
+    (
+        "Bundle Ticket System and WIP Control on Sewing Lines",
+        "Line Balancing",
+        "Tracking bundles, reducing missing parts, and keeping line flow steady.",
+    ),
+    (
+        "SAM vs SMV in Apparel Costing and Capacity Planning",
+        "Industrial Engineering",
+        "Converting standard minutes into line output and CM cost.",
+    ),
+    (
+        "Operator Skill Matrix and Multi-Skill Training in RMG",
+        "IE & Planning",
+        "Cross-training operators to cover absenteeism and bottlenecks.",
+    ),
+    (
+        "Defect Reduction at Source: Sewing Floor QC Checkpoints",
+        "Quality & IE",
+        "Inline inspection, root-cause Pareto checks, and rework control.",
+    ),
+    (
+        "Thread Tension Troubleshooting on Single Needle Lockstitch",
+        "Sewing Floor",
+        "Bobbin case setup, needle-thread balance, and skipped stitch fixes.",
+    ),
+]
+
 
 def _slugify(text: str) -> str:
   slug = re.sub(r"[^a-zA-Z0-9]+", "-", text.strip().lower()).strip("-")
   return slug or "rmg-technical-guide"
+
+
+def _clean_url(raw: str, fallback: str) -> str:
+  val = (raw or "").strip()
+  match = re.search(r"\]\((https?://[^\s)]+)\)", val)
+  if match:
+    val = match.group(1).strip()
+  val = val.strip("<>\"'")
+  return val if val.startswith(("http://", "https://")) else fallback
 
 
 def _ensure_topics_file(topics_path: Path) -> list[dict]:
@@ -89,8 +132,141 @@ def _save_topics_file(topics_path: Path, topics: list[dict]) -> None:
   )
 
 
+def _load_published_slugs(log_path: Path = PUBLISHED_LOG_FILE) -> set[str]:
+  if not log_path.exists():
+    return set()
+  try:
+    data = json.loads(log_path.read_text(encoding="utf-8"))
+    if isinstance(data, list):
+      slugs = set()
+      for item in data:
+        if isinstance(item, dict):
+          s = _slugify(str(item.get("slug") or item.get("title") or ""))
+          if s:
+            slugs.add(s)
+      return slugs
+  except Exception:
+    pass
+  return set()
+
+
+def _record_published_slug(
+    slug: str,
+    title: str,
+    article_file: str,
+    log_path: Path = PUBLISHED_LOG_FILE,
+) -> None:
+  log_path.parent.mkdir(parents=True, exist_ok=True)
+  items: list[dict] = []
+  if log_path.exists():
+    try:
+      raw = json.loads(log_path.read_text(encoding="utf-8"))
+      if isinstance(raw, list):
+        items = [x for x in raw if isinstance(x, dict)]
+    except Exception:
+      items = []
+
+  if not any(_slugify(str(x.get("slug") or "")) == slug for x in items):
+    items.append({
+        "slug": slug,
+        "title": title,
+        "file": article_file,
+        "recorded_utc": datetime.now(timezone.utc).isoformat(),
+    })
+    log_path.write_text(
+        json.dumps(items, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _generate_next_topic(
+    existing_titles: set[str],
+    published_slugs: set[str],
+    cycle_num: int,
+) -> dict:
+  existing_lower = {t.lower() for t in existing_titles}
+  api_key = os.environ.get("OPENAI_API_KEY", "").strip()
+  endpoint = _clean_url(
+      os.environ.get("OPENAI_CHAT_URL", ""),
+      "https://api.openai.com/v1/chat/completions",
+  )
+  model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+
+  if api_key:
+    prompt = (
+        "Generate ONE unique RMG (apparel manufacturing / Industrial Engineering / "
+        "Stitch Line sewing floor) article topic as JSON with keys: title, category, "
+        "tags (list of 4-5 strings), focus. Do NOT repeat any of these titles:\n"
+        + "\n".join(f"- {t}" for t in list(existing_titles)[-30:])
+    )
+    req = Request(
+        endpoint,
+        data=json.dumps({
+            "model": model,
+            "temperature": 0.7,
+            "messages": [{"role": "user", "content": prompt}],
+        }).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "RMGBasic-Stitchline-Generator/1.0",
+        },
+        method="POST",
+    )
+    try:
+      with urlopen(req, timeout=30) as resp:
+        raw = json.loads(resp.read().decode("utf-8"))
+      text = (
+          ((raw.get("choices") or [{}])[0].get("message") or {}).get("content")
+          or ""
+      )
+      match = re.search(r"\{.*\}", text, re.S)
+      if match:
+        obj = json.loads(match.group(0))
+        title = str(obj.get("title") or "").strip()
+        slug = _slugify(title)
+        if title and title.lower() not in existing_lower and slug not in published_slugs:
+          raw_tags = obj.get("tags")
+          tags = (
+              [str(t).strip() for t in raw_tags if str(t).strip()]
+              if isinstance(raw_tags, list)
+              else ["RMG Basic", "Stitchline", "Sewing Floor"]
+          )
+          return {
+              "title": title,
+              "category": str(obj.get("category") or "Industrial Engineering").strip(),
+              "tags": tags,
+              "focus": str(obj.get("focus") or "Floor execution and efficiency.").strip(),
+              "status": "pending",
+          }
+    except Exception:
+      pass
+
+  for base_title, cat, focus in EXTRA_SEED_TOPICS:
+    candidate = base_title if cycle_num == 1 else f"{base_title} (Cycle {cycle_num})"
+    slug = _slugify(candidate)
+    if candidate.lower() not in existing_lower and slug not in published_slugs:
+      return {
+          "title": candidate,
+          "category": cat,
+          "tags": [cat, "RMG Basic", "Stitchline", "Sewing Floor"],
+          "focus": focus,
+          "status": "pending",
+      }
+
+  stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d-%H%M")
+  return {
+      "title": f"Sewing Floor Efficiency Review #{cycle_num} ({stamp})",
+      "category": "Industrial Engineering",
+      "tags": ["Industrial Engineering", "RMG Basic", "Stitchline", "Sewing Floor"],
+      "focus": "Line balance check, WIP limits, and operator target review.",
+      "status": "pending",
+  }
+
+
 def _pick_next_topic(
     topics: list[dict],
+    published_slugs: set[str],
     explicit_title: str = "",
     category: str = "",
     focus: str = "",
@@ -120,7 +296,9 @@ def _pick_next_topic(
 
   for idx, item in enumerate(topics):
     status = str(item.get("status") or "pending").strip().lower()
-    if status == "pending":
+    title = str(item.get("title") or "").strip()
+    slug = _slugify(title)
+    if status == "pending" and slug not in published_slugs:
       merged = dict(item)
       if category.strip():
         merged["category"] = category.strip()
@@ -128,12 +306,18 @@ def _pick_next_topic(
         merged["focus"] = focus.strip()
       return merged, idx
 
-  first = dict(topics[0])
+  existing_titles = {
+      str(t.get("title") or "").strip() for t in topics if str(t.get("title") or "").strip()
+  }
+  used_count = sum(1 for t in topics if str(t.get("status") or "").strip().lower() == "used")
+  cycle_num = (used_count // max(len(DEFAULT_TOPICS), 1)) + 1
+  new_topic = _generate_next_topic(existing_titles, published_slugs, cycle_num)
   if category.strip():
-    first["category"] = category.strip()
+    new_topic["category"] = category.strip()
   if focus.strip():
-    first["focus"] = focus.strip()
-  return first, 0
+    new_topic["focus"] = focus.strip()
+  topics.append(new_topic)
+  return new_topic, len(topics) - 1
 
 
 def _build_prompt(topic: dict) -> tuple[str, str]:
@@ -202,11 +386,9 @@ def _generate_with_openai(topic: dict) -> str | None:
     return None
 
   model = os.environ.get("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
-  endpoint = (
-      os.environ.get(
-          "OPENAI_CHAT_URL", "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)"
-      ).strip()
-      or "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)"
+  endpoint = _clean_url(
+      os.environ.get("OPENAI_CHAT_URL", ""),
+      "[https://api.openai.com/v1/chat/completions](https://api.openai.com/v1/chat/completions)",
   )
 
   system_msg, user_msg = _build_prompt(topic)
@@ -235,9 +417,7 @@ def _generate_with_openai(topic: dict) -> str | None:
       data = json.loads(resp.read().decode("utf-8"))
     choices = data.get("choices") or []
     if choices:
-      content = str(
-          (choices[0].get("message") or {}).get("content") or ""
-      ).strip()
+      content = str((choices[0].get("message") or {}).get("content") or "").strip()
       if content:
         return _ensure_frontmatter(content, topic)
   except (HTTPError, URLError, Exception):
@@ -259,9 +439,11 @@ def _generate_with_cloudflare(topic: dict) -> str | None:
       os.environ.get("CLOUDFLARE_AI_MODEL", "@cf/meta/llama-3.1-8b-instruct").strip()
       or "@cf/meta/llama-3.1-8b-instruct"
   )
-  endpoint = (
-      f"[https://api.cloudflare.com/client/v4/accounts/](https://api.cloudflare.com/client/v4/accounts/){account_id}/ai/run/{model}"
-  )
+  base_url = _clean_url(
+      os.environ.get("CLOUDFLARE_AI_BASE_URL", ""),
+      "[https://api.cloudflare.com/client/v4/accounts](https://api.cloudflare.com/client/v4/accounts)",
+  ).rstrip("/")
+  endpoint = f"{base_url}/{account_id}/ai/run/{model}"
 
   system_msg, user_msg = _build_prompt(topic)
   payload = {
@@ -380,14 +562,18 @@ def _choose_output_path(articles_dir: Path, slug: str, force_unique: bool) -> Pa
 def generate_article_markdown(
     topics_file: Path = TOPICS_FILE,
     articles_dir: Path = ARTICLES_DIR,
+    published_log_file: Path = PUBLISHED_LOG_FILE,
     explicit_title: str = "",
     category: str = "",
     focus: str = "",
     mark_used: bool = True,
 ) -> Path:
   topics = _ensure_topics_file(topics_file)
+  published_slugs = _load_published_slugs(published_log_file)
+
   selected_topic, matched_idx = _pick_next_topic(
       topics=topics,
+      published_slugs=published_slugs,
       explicit_title=explicit_title,
       category=category,
       focus=focus,
@@ -410,25 +596,23 @@ def generate_article_markdown(
   ).strip().lower() != "pending"
   out_file = _choose_output_path(articles_dir, slug, force_unique=force_unique)
   out_file.write_text(markdown_content, encoding="utf-8")
+  rel_out = str(out_file.relative_to(ROOT)) if out_file.is_relative_to(ROOT) else str(out_file)
 
-  if mark_used and matched_idx is not None and 0 <= matched_idx < len(topics):
-    topics[matched_idx]["status"] = "used"
-    topics[matched_idx]["last_generated_file"] = str(out_file.relative_to(ROOT))
-    topics[matched_idx]["last_generated_utc"] = (
-        datetime.now(timezone.utc).isoformat()
-    )
+  if mark_used:
+    if matched_idx is not None and 0 <= matched_idx < len(topics):
+      topics[matched_idx]["status"] = "used"
+      topics[matched_idx]["last_generated_file"] = rel_out
+      topics[matched_idx]["last_generated_utc"] = datetime.now(timezone.utc).isoformat()
     _save_topics_file(topics_file, topics)
+    _record_published_slug(slug, title, rel_out, published_log_file)
 
-  rel_out = str(out_file.relative_to(ROOT))
   print(f"[Auto Article Generator] Created {rel_out} (mode={generator_mode})")
   return out_file
 
 
 def main() -> None:
   parser = argparse.ArgumentParser(
-      description=(
-          "Automatically generate a Markdown article from topic queue or prompt."
-      )
+      description="Automatically generate a Markdown article from topic queue or prompt."
   )
   parser.add_argument(
       "--topics-file",
@@ -441,6 +625,12 @@ def main() -> None:
       type=str,
       default=str(ARTICLES_DIR),
       help="Output directory for generated .md files (default: data/articles).",
+  )
+  parser.add_argument(
+      "--published-log",
+      type=str,
+      default=str(PUBLISHED_LOG_FILE),
+      help="Path to published slug log (default: data/published_posts.json).",
   )
   parser.add_argument(
       "--title",
@@ -470,6 +660,7 @@ def main() -> None:
   generate_article_markdown(
       topics_file=Path(args.topics_file),
       articles_dir=Path(args.output_dir),
+      published_log_file=Path(args.published_log),
       explicit_title=args.title,
       category=args.category,
       focus=args.focus,
