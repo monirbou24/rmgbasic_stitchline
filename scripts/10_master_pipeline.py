@@ -3,11 +3,14 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "data"
+PUBLISHED_LOG_FILE = DATA_DIR / "published_posts.json"
 DIST_ARTICLES_DIR = ROOT / "dist" / "articles"
 LATEST_FILE = DIST_ARTICLES_DIR / "latest.json"
 
@@ -21,6 +24,88 @@ PIPELINE_STEPS = [
     ("07", "metadata", "07_thumbnail_and_metadata.py"),
     ("08", "youtube", "08_youtube_uploader.py"),
 ]
+
+
+def _slugify(text: str) -> str:
+  slug = re.sub(r"[^a-zA-Z0-9]+", "-", text.strip().lower()).strip("-")
+  return slug or "rmg-technical-guide"
+
+
+def _load_published_records(log_path: Path = PUBLISHED_LOG_FILE) -> list[dict]:
+  if not log_path.exists():
+    return []
+  try:
+    raw = json.loads(log_path.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+      return [x for x in raw if isinstance(x, dict)]
+  except Exception:
+    pass
+  return []
+
+
+def _save_published_records(records: list[dict], log_path: Path = PUBLISHED_LOG_FILE) -> None:
+  log_path.parent.mkdir(parents=True, exist_ok=True)
+  log_path.write_text(
+      json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+      encoding="utf-8",
+  )
+
+
+def _extract_article_slug(article_file: str, article_dir: str) -> str:
+  if article_dir:
+    name = Path(article_dir).name
+    cleaned = re.sub(r"-\d{8}-\d{6}(?:-\d+)?$", "", name)
+    return _slugify(cleaned)
+  if article_file:
+    stem = Path(article_file).stem
+    cleaned = re.sub(r"-\d{8}-\d{6}(?:-\d+)?$", "", stem)
+    return _slugify(cleaned)
+  latest_dir = _resolve_latest_article_dir()
+  if latest_dir:
+    cleaned = re.sub(r"-\d{8}-\d{6}(?:-\d+)?$", "", latest_dir.name)
+    return _slugify(cleaned)
+  return ""
+
+
+def _is_already_published(slug: str, target: str = "blogger") -> bool:
+  if not slug:
+    return False
+  for rec in _load_published_records():
+    rec_slug = _slugify(str(rec.get("slug") or rec.get("title") or ""))
+    if rec_slug == slug and rec.get(target) is True:
+      return True
+  return False
+
+
+def _mark_published(
+    slug: str,
+    article_dir: str,
+    target: str = "blogger",
+    dry_run: bool = False,
+) -> None:
+  if not slug or dry_run:
+    return
+  records = _load_published_records()
+  matched = None
+  for rec in records:
+    if _slugify(str(rec.get("slug") or rec.get("title") or "")) == slug:
+      matched = rec
+      break
+
+  if matched is None:
+    matched = {
+        "slug": slug,
+        "article_dir": article_dir,
+        "blogger": False,
+        "youtube": False,
+    }
+    records.append(matched)
+
+  matched[target] = True
+  if article_dir:
+    matched["article_dir"] = article_dir
+  matched[f"{target}_published_utc"] = datetime.now(timezone.utc).isoformat()
+  _save_published_records(records)
 
 
 def _resolve_latest_article_dir() -> Path | None:
@@ -76,6 +161,7 @@ def run_master_pipeline(
     only_step: str = "",
     skip_blogger: bool = False,
     skip_youtube: bool = False,
+    force_publish: bool = False,
     dry_run: bool = False,
     continue_on_error: bool = False,
 ) -> dict:
@@ -135,6 +221,30 @@ def run_master_pipeline(
       })
       continue
 
+    active_slug = _extract_article_slug(article_file.strip(), current_article_dir)
+
+    if name == "blogger" and not force_publish and _is_already_published(active_slug, "blogger"):
+      print(f"[Master Pipeline] Skipping Blogger step: slug '{active_slug}' already published.")
+      step_results.append({
+          "step": code,
+          "name": name,
+          "script": script_path.name,
+          "status": "skipped",
+          "reason": f"duplicate slug '{active_slug}' already published to Blogger",
+      })
+      continue
+
+    if name == "youtube" and not force_publish and _is_already_published(active_slug, "youtube"):
+      print(f"[Master Pipeline] Skipping YouTube step: slug '{active_slug}' already uploaded.")
+      step_results.append({
+          "step": code,
+          "name": name,
+          "script": script_path.name,
+          "status": "skipped",
+          "reason": f"duplicate slug '{active_slug}' already uploaded to YouTube",
+      })
+      continue
+
     if not script_path.exists():
       err = f"Script file missing: {script_path}"
       step_results.append({
@@ -164,6 +274,11 @@ def run_master_pipeline(
       resolved_dir = _resolve_latest_article_dir()
       if resolved_dir and not current_article_dir:
         current_article_dir = str(resolved_dir.relative_to(ROOT))
+      final_slug = _extract_article_slug(article_file.strip(), current_article_dir)
+      if name == "blogger":
+        _mark_published(final_slug, current_article_dir, "blogger", dry_run=dry_run)
+      elif name == "youtube":
+        _mark_published(final_slug, current_article_dir, "youtube", dry_run=dry_run)
       step_results.append({
           "step": code,
           "name": name,
@@ -260,6 +375,11 @@ def main() -> None:
       help="Skip 08_youtube_uploader.py.",
   )
   parser.add_argument(
+      "--force-publish",
+      action="store_true",
+      help="Allow re-publishing even if slug is already in data/published_posts.json.",
+  )
+  parser.add_argument(
       "--dry-run",
       action="store_true",
       help="Pass --dry-run to external publisher/uploader steps (02 and 08).",
@@ -294,6 +414,7 @@ def main() -> None:
       only_step=args.only_step,
       skip_blogger=(args.skip_blogger or env_skip_blog),
       skip_youtube=(args.skip_youtube or env_skip_yt),
+      force_publish=args.force_publish,
       dry_run=(args.dry_run or env_dry),
       continue_on_error=args.continue_on_error,
   )
