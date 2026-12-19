@@ -87,5 +87,19 @@
     "status": "used",
     "last_generated_file": "data/articles/overlock-vs-flatlock-machine-setup-for-knit-garments-cycle-2.md",
     "last_generated_utc": "2026-12-19T17:03:59.254568+00:00"
+  },
+  {
+    "title": "Bundle Ticket System and WIP Control on Sewing Lines (Cycle 2)",
+    "category": "Line Balancing",
+    "tags": [
+      "Line Balancing",
+      "RMG Basic",
+      "Stitchline",
+      "Sewing Floor"
+    ],
+    "focus": "Tracking bundles, reducing missing parts, and keeping line flow steady.",
+    "status": "used",
+    "last_generated_file": "data/articles/bundle-ticket-system-and-wip-control-on-sewing-lines-cycle-2.md",
+    "last_generated_utc": "2026-12-19T17:26:45.348933+00:00"
   }
 ]
