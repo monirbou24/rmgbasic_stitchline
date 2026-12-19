@@ -4,15 +4,91 @@ from email.message import EmailMessage
 import json
 import os
 from pathlib import Path
+import re
 import smtplib
 import time
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parent.parent
+DATA_DIR = ROOT / "data"
+PUBLISHED_LOG_FILE = DATA_DIR / "published_posts.json"
 DIST_ARTICLES_DIR = ROOT / "dist" / "articles"
 LATEST_FILE = DIST_ARTICLES_DIR / "latest.json"
 DEFAULT_BLOG_URL = "https://rmgbasic.blogspot.com"
+
+
+def _slugify(text: str) -> str:
+  slug = re.sub(r"[^a-zA-Z0-9]+", "-", (text or "").strip().lower()).strip("-")
+  return slug or "rmg-technical-guide"
+
+
+def _normalize_slug(slug_or_title: str) -> str:
+  cleaned = re.sub(r"-\d{8}-\d{6}(?:-\d+)?$", "", (slug_or_title or "").strip().lower())
+  return _slugify(cleaned)
+
+
+def _load_published_records(log_path: Path = PUBLISHED_LOG_FILE) -> list[dict]:
+  if not log_path.exists():
+    return []
+  try:
+    raw = json.loads(log_path.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+      return [x for x in raw if isinstance(x, dict)]
+  except Exception:
+    pass
+  return []
+
+
+def _is_in_published_log(slug: str, title: str, log_path: Path = PUBLISHED_LOG_FILE) -> bool:
+  norm_slug = _normalize_slug(slug)
+  norm_title = _normalize_slug(title)
+  for rec in _load_published_records(log_path):
+    if rec.get("blogger") is True:
+      rec_slug = _normalize_slug(str(rec.get("slug") or ""))
+      rec_title = _normalize_slug(str(rec.get("title") or ""))
+      if (norm_slug and rec_slug == norm_slug) or (norm_title and rec_title == norm_title):
+        return True
+  return False
+
+
+def _record_blogger_published(
+    slug: str,
+    title: str,
+    article_dir: str,
+    post_url: str,
+    log_path: Path = PUBLISHED_LOG_FILE,
+) -> None:
+  log_path.parent.mkdir(parents=True, exist_ok=True)
+  records = _load_published_records(log_path)
+  norm_slug = _normalize_slug(slug)
+  norm_title = _normalize_slug(title)
+
+  matched = None
+  for rec in records:
+    rec_slug = _normalize_slug(str(rec.get("slug") or ""))
+    rec_title = _normalize_slug(str(rec.get("title") or ""))
+    if (norm_slug and rec_slug == norm_slug) or (norm_title and rec_title == norm_title):
+      matched = rec
+      break
+
+  if matched is None:
+    matched = {
+        "slug": norm_slug or slug,
+        "title": title,
+        "blogger": False,
+        "youtube": False,
+    }
+    records.append(matched)
+
+  matched["blogger"] = True
+  matched["article_dir"] = article_dir
+  matched["blogger_post_url"] = post_url
+  matched["blogger_published_utc"] = datetime.now(timezone.utc).isoformat()
+  log_path.write_text(
+      json.dumps(records, ensure_ascii=False, indent=2) + "\n",
+      encoding="utf-8",
+  )
 
 
 def _resolve_target_dir(explicit_dir: str = "") -> Path:
@@ -99,7 +175,9 @@ def _lookup_published_url_from_feed(
 
 
 def publish_blogger_post(
-    article_dir_arg: str = "", dry_run: bool = False
+    article_dir_arg: str = "",
+    dry_run: bool = False,
+    force: bool = False,
 ) -> dict:
   article_dir = _resolve_target_dir(article_dir_arg)
   post_json_path = article_dir / "blogger_post.json"
@@ -134,7 +212,6 @@ def publish_blogger_post(
     raise ValueError("HTML body is empty; cannot publish post.")
 
   labels = [str(lbl).strip() for lbl in raw_labels if str(lbl).strip()]
-  # Blogger Email-to-Post label convention: Subject: Title / label1, label2
   subject = f"{title} / {', '.join(labels[:6])}" if labels else title
 
   smtp_host = os.environ.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
@@ -147,8 +224,50 @@ def publish_blogger_post(
   smtp_pass = os.environ.get("SMTP_PASS", "").strip()
   blogger_to = os.environ.get("BLOGGER_POST_EMAIL", "").strip()
   explicit_post_url = os.environ.get("PUBLISHED_POST_URL", "").strip()
+  rel_article_dir = (
+      str(article_dir.relative_to(ROOT))
+      if article_dir.is_relative_to(ROOT)
+      else str(article_dir)
+  )
 
   now_iso = datetime.now(timezone.utc).isoformat()
+
+  if not dry_run and not force:
+    if _is_in_published_log(slug, title):
+      skip_record = {
+          "status": "skipped_duplicate",
+          "published": False,
+          "site_name": "RMG Basic",
+          "youtube_channel": "Stitchline",
+          "blog_url": blog_url,
+          "title": title,
+          "slug": slug,
+          "article_dir": rel_article_dir,
+          "reason": "Already recorded as published in data/published_posts.json",
+          "timestamp_utc": now_iso,
+      }
+      print(f"[RMG Basic] Skipped duplicate post (log): {title}")
+      return skip_record
+
+    existing_feed_url = _lookup_published_url_from_feed(blog_url, title, retries=1)
+    if existing_feed_url:
+      _record_blogger_published(slug, title, rel_article_dir, existing_feed_url)
+      skip_record = {
+          "status": "skipped_duplicate",
+          "published": False,
+          "site_name": "RMG Basic",
+          "youtube_channel": "Stitchline",
+          "blog_url": blog_url,
+          "published_post_url": existing_feed_url,
+          "url_verified": True,
+          "title": title,
+          "slug": slug,
+          "article_dir": rel_article_dir,
+          "reason": "Already found in Blogger feed",
+          "timestamp_utc": now_iso,
+      }
+      print(f"[RMG Basic] Skipped duplicate post (feed): {existing_feed_url}")
+      return skip_record
 
   if dry_run:
     status_record = {
@@ -165,7 +284,7 @@ def publish_blogger_post(
         "labels": labels,
         "subject": subject,
         "to_email": blogger_to or "<BLOGGER_POST_EMAIL not set>",
-        "article_dir": str(article_dir.relative_to(ROOT)),
+        "article_dir": rel_article_dir,
         "timestamp_utc": now_iso,
     }
     print("[DRY RUN] Blogger post payload checked:")
@@ -217,7 +336,7 @@ def publish_blogger_post(
         "labels": labels,
         "subject": subject,
         "error": str(exc),
-        "article_dir": str(article_dir.relative_to(ROOT)),
+        "article_dir": rel_article_dir,
         "timestamp_utc": datetime.now(timezone.utc).isoformat(),
     }
     (article_dir / "blogger_publish_status.json").write_text(
@@ -245,17 +364,17 @@ def publish_blogger_post(
       "category": category,
       "labels": labels,
       "subject": subject,
-      "article_dir": str(article_dir.relative_to(ROOT)),
+      "article_dir": rel_article_dir,
       "timestamp_utc": datetime.now(timezone.utc).isoformat(),
   }
 
-  status_path = article_dir / "blogger_publish_status.json"
-  status_path.write_text(
+  (article_dir / "blogger_publish_status.json").write_text(
       json.dumps(status_record, ensure_ascii=False, indent=2),
       encoding="utf-8",
   )
 
-  # latest.json আপডেট করা যাতে পরবর্তী ধাপগুলো সহজে প্রকাশিত লিংক পায়
+  _record_blogger_published(slug, title, rel_article_dir, final_post_url)
+
   latest_meta = {}
   if LATEST_FILE.exists():
     try:
@@ -267,7 +386,7 @@ def publish_blogger_post(
       "site_name": "RMG Basic",
       "youtube_channel": "Stitchline",
       "blog_url": blog_url,
-      "latest_article_dir": str(article_dir.relative_to(ROOT)),
+      "latest_article_dir": rel_article_dir,
       "latest_blogger_status": "published",
       "latest_published_post_url": final_post_url,
       "latest_url_verified": url_verified,
@@ -303,6 +422,11 @@ def main() -> None:
       action="store_true",
       help="Validate payload and print details without sending email.",
   )
+  parser.add_argument(
+      "--force",
+      action="store_true",
+      help="Publish even if already recorded in data/published_posts.json or Blogger feed.",
+  )
   args = parser.parse_args()
 
   env_dry = os.environ.get("DRY_RUN", "").strip().lower() in {
@@ -313,6 +437,7 @@ def main() -> None:
   publish_blogger_post(
       article_dir_arg=args.article_dir,
       dry_run=(args.dry_run or env_dry),
+      force=args.force,
   )
 
 
