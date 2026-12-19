@@ -35,6 +35,14 @@ on:
         options:
           - "false"
           - "true"
+      force_publish:
+        description: "Allow re-publishing even if slug is in data/published_posts.json"
+        required: false
+        default: "false"
+        type: choice
+        options:
+          - "false"
+          - "true"
 
   push:
     branches:
@@ -53,6 +61,13 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Ensure published_posts.json exists
+        run: |
+          mkdir -p data
+          if [ ! -f data/published_posts.json ]; then
+            echo "[]" > data/published_posts.json
+          fi
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -78,24 +93,19 @@ jobs:
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
           OPENAI_MODEL: ${{ secrets.OPENAI_MODEL }}
+          OPENAI_CHAT_URL: ${{ secrets.OPENAI_CHAT_URL }}
           CLOUDFLARE_API_KEY: ${{ secrets.CLOUDFLARE_API_KEY }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_AI_MODEL: ${{ secrets.CLOUDFLARE_AI_MODEL }}
+          CLOUDFLARE_AI_BASE_URL: ${{ secrets.CLOUDFLARE_AI_BASE_URL }}
         run: |
-          python scripts/00_generate_article_md.py
-
-      - name: Commit and push generated article and updated topics
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/articles/ data/topics.json 2>/dev/null || true
-          if ! git diff --staged --quiet; then
-            git commit -m "chore: auto-generate markdown article [skip ci]"
-            git pull --rebase origin main
-            git push origin HEAD:main
-          else
-            echo "No new article or topic changes to commit."
+          OUTPUT=$(python scripts/00_generate_article_md.py)
+          echo "$OUTPUT"
+          GENERATED_FILE=$(echo "$OUTPUT" | sed -n 's/.*Created \([^ ]*\) .*/\1/p' | tail -n 1)
+          if [ -n "$GENERATED_FILE" ] && [ -f "$GENERATED_FILE" ]; then
+            echo "generated_article_file=$GENERATED_FILE" >> "$GITHUB_OUTPUT"
           fi
+        id: gen_article
 
       - name: Run RMG Basic & Stitchline Master Pipeline
         env:
@@ -120,9 +130,14 @@ jobs:
           IMAGE_GEN_API_KEY: ${{ secrets.IMAGE_GEN_API_KEY }}
           TTS_VOICE: ${{ secrets.TTS_VOICE }}
         run: |
+          ARTICLE_PATH="${{ github.event.inputs.article_file }}"
+          if [ -z "$ARTICLE_PATH" ] && [ "${{ github.event_name }}" != "push" ]; then
+            ARTICLE_PATH="${{ steps.gen_article.outputs.generated_article_file }}"
+          fi
+
           ARTICLE_ARG=""
-          if [ -n "${{ github.event.inputs.article_file }}" ]; then
-            ARTICLE_ARG="--file ${{ github.event.inputs.article_file }}"
+          if [ -n "$ARTICLE_PATH" ]; then
+            ARTICLE_ARG="--file $ARTICLE_PATH"
           fi
 
           DRY_FLAG=""
@@ -142,11 +157,31 @@ jobs:
             SKIP_YT_FLAG="--skip-youtube"
           fi
 
+          FORCE_FLAG=""
+          if [ "${{ github.event.inputs.force_publish }}" = "true" ]; then
+            FORCE_FLAG="--force-publish"
+          fi
+
           python scripts/10_master_pipeline.py \
             $ARTICLE_ARG \
             $DRY_FLAG \
             $SKIP_BLOG_FLAG \
-            $SKIP_YT_FLAG
+            $SKIP_YT_FLAG \
+            $FORCE_FLAG
+
+      - name: Commit and push generated article, topics, and publish log
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -f data/articles/ data/topics.json data/published_posts.json 2>/dev/null || true
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update article, topics, and publish log [skip ci]"
+            git pull --rebase --autostash origin main
+            git push origin HEAD:main
+          else
+            echo "No article, topic, or publish-log changes to commit."
+          fi
 
       - name: Upload generated pipeline artifacts
         if: always()
