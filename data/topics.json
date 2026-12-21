@@ -129,5 +129,19 @@
     "status": "used",
     "last_generated_file": "data/articles/operator-skill-matrix-and-multi-skill-training-in-rmg-cycle-2.md",
     "last_generated_utc": "2026-12-20T07:47:32.090189+00:00"
+  },
+  {
+    "title": "Defect Reduction at Source: Sewing Floor QC Checkpoints (Cycle 2)",
+    "category": "Quality & IE",
+    "tags": [
+      "Quality & IE",
+      "RMG Basic",
+      "Stitchline",
+      "Sewing Floor"
+    ],
+    "focus": "Inline inspection, root-cause Pareto checks, and rework control.",
+    "status": "used",
+    "last_generated_file": "data/articles/defect-reduction-at-source-sewing-floor-qc-checkpoints-cycle-2.md",
+    "last_generated_utc": "2026-12-21T08:45:28.819572+00:00"
   }
 ]
